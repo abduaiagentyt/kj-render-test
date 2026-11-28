@@ -3,38 +3,47 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+permissions:
+  contents: write
 jobs:
   render:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Show runner
+      - uses: actions/checkout@v4
+      - name: Runner info
         run: |
-          echo "cores: $(nproc)"; free -h | head -2; df -h / | tail -1
+          { echo "cores: $(nproc)"; echo "mem: $(free -m | awk '/Mem:/{print $2}') MB"; echo "disk: $(df -h / | awk 'NR==2{print $2}')"; echo "runner: $RUNNER_NAME $RUNNER_OS"; } | tee bench.md
       - name: Install ffmpeg
         run: |
           START=$(date +%s)
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          sudo apt-get update -qq >/dev/null 2>&1
+          sudo apt-get install -y -qq ffmpeg >/dev/null 2>&1
           END=$(date +%s)
-          echo "INSTALL_SECONDS=$((END-START))" | tee install_time.txt
-          ffmpeg -version | head -1
-      - name: Render 30s 1080p30 clip
+          echo "install_seconds: $((END-START))" | tee -a bench.md
+          ffmpeg -version | head -1 | tee -a bench.md
+      - name: Render 60s 1080p30
         run: |
           mkdir -p out
           START=$(date +%s)
-          ffmpeg -y -f lavfi -i "color=c=0x2b6cb0:s=1920x1080:r=30:d=30" -vf "drawbox=x='mod(t*120,1920)':y=400:w=200:h=200:color=orange:t=fill,drawtext=text='KIDS JUNGLE TEST %{n}':fontsize=64:fontcolor=white:x=(w-text_w)/2:y=120" -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p out/test_1080p.mp4
+          ffmpeg -y -f lavfi -i "color=c=0x2b6cb0:s=1920x1080:r=30:d=60" -vf "drawbox=x='mod(t*180,1920)':y=300:w=260:h=260:color=orange:t=fill,drawbox=x='1920-mod(t*240,1920)':y=700:w=180:h=180:color=green:t=fill,drawtext=text='KIDS JUNGLE BENCH %{n}':fontsize=72:fontcolor=white:x=(w-text_w)/2:y=120" -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p out/test_1080p.mp4
           END=$(date +%s)
-          echo "RENDER_SECONDS=$((END-START))" | tee render_time.txt
-          ls -lh out/
-      - name: Audio + mux smoke test
+          echo "render_60s_1080p_seconds: $((END-START))" | tee -a bench.md
+          echo "size: $(stat -c %s out/test_1080p.mp4) bytes" | tee -a bench.md
+      - name: Audio + mux
         run: |
           START=$(date +%s)
-          ffmpeg -y -f lavfi -i "sine=frequency=440:duration=30" -c:a aac -b:a 128k out/voice.m4a
+          ffmpeg -y -f lavfi -i "sine=frequency=440:duration=60" -c:a aac -b:a 128k out/voice.m4a
           ffmpeg -y -i out/test_1080p.mp4 -i out/voice.m4a -c:v copy -c:a aac -shortest out/final.mp4
           END=$(date +%s)
-          echo "MUX_SECONDS=$((END-START))" | tee -a render_time.txt
-          ls -lh out/
+          echo "mux_seconds: $((END-START))" | tee -a bench.md
+      - name: Commit results
+        run: |
+          git config user.name "kj-bench-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add bench.md
+          git commit -m "bench: $(date -u +%FT%TZ)" || echo "no changes"
+          git push
       - uses: actions/upload-artifact@v4
         with:
           name: render-output
